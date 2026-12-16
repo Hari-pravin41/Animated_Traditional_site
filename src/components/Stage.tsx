@@ -1,5 +1,5 @@
 import {useEffect, useRef} from 'react';
-import {FPS, FRAME_COUNT, SOURCE_FPS, createFrameWindowLoader, lowBandwidth, type FrameSet} from '../lib/frames';
+import {FPS, FRAME_COUNT, SOURCE_FPS, createFrameWindowLoader, lowBandwidth, type FrameImage, type FrameSet} from '../lib/frames';
 import {clamp, pinProgress, range} from '../lib/math';
 import {onFrame} from '../lib/scroll';
 import {CARDS, HERO_OUT, HI_RANGES, OUTRO_IN, PIECES, RAIL, REMAP, cardAmount, chapterAt, focalAt, holdAmount} from '../lib/timeline';
@@ -13,7 +13,8 @@ import {ChapterRail} from './ChapterRail';
 const READY_AT = 12;
 const MAX_CANVAS_FPS = 60;
 const CANVAS_FRAME_MS = 1000 / MAX_CANVAS_FPS;
-const MAX_FALLBACK_FRAME_GAP = 2;
+const MIN_FALLBACK_FRAME_GAP = 2;
+const MAX_FALLBACK_FRAME_GAP = 8;
 
 type Props = {onProgress: (loaded: number) => void; reduceMotion: boolean};
 
@@ -35,17 +36,18 @@ export function Stage({onProgress, reduceMotion}: Props) {
       (hardware.deviceMemory !== undefined && hardware.deviceMemory <= 4);
     // Ask the browser to present scroll-scrubbed frames with lower latency.
     const ctx = canvas.getContext('2d', {alpha: false, desynchronized: true})!;
-    const frames: (HTMLImageElement | undefined)[] = new Array(FRAME_COUNT);
+    const frames: (FrameImage | undefined)[] = new Array(FRAME_COUNT);
     let loaded = 0;
     const readyAt = reduceMotion ? 1 : READY_AT;
 
     const mobile = () => window.innerWidth < 768;
     const set: FrameSet = mobile() ? 'm' : 'd';
     const dataSaver = lowBandwidth();
-    const behind = reduceMotion ? 0 : dataSaver ? 4 : 8;
-    const ahead = reduceMotion ? 0 : dataSaver ? 12 : 24;
+    const behind = reduceMotion ? 0 : dataSaver ? 2 : constrainedDevice ? 4 : 8;
+    const ahead = reduceMotion ? 0 : dataSaver ? 6 : constrainedDevice ? 12 : 24;
+    const decodeConcurrency = reduceMotion ? 1 : dataSaver ? 1 : constrainedDevice ? 2 : 4;
     // Load sharp frames only for the card currently on screen.
-    const hires: (HTMLImageElement | undefined)[] = new Array(FRAME_COUNT);
+    const hires: (FrameImage | undefined)[] = new Array(FRAME_COUNT);
     let hiWindow: ReturnType<typeof createFrameWindowLoader> | undefined;
     let hiCard = -1;
     const clearHi = () => {
@@ -79,6 +81,7 @@ export function Stage({onProgress, reduceMotion}: Props) {
           },
           first,
           last,
+          Math.min(decodeConcurrency, constrainedDevice ? 2 : 4),
         );
       }
       hiWindow?.update(Math.round(playhead * SOURCE_FPS));
@@ -97,6 +100,9 @@ export function Stage({onProgress, reduceMotion}: Props) {
         frames[i] = undefined;
         dirty = true;
       },
+      0,
+      FRAME_COUNT - 1,
+      decodeConcurrency,
     );
 
     // ---- canvas sizing -------------------------------------------------
@@ -132,9 +138,11 @@ export function Stage({onProgress, reduceMotion}: Props) {
     ro.observe(canvas);
 
     let scrollDirection = 1;
+    let frameVelocity = 0;
     const nearest = (i: number) => {
       if (frames[i]) return i;
-      for (let d = 1; d <= MAX_FALLBACK_FRAME_GAP; d++) {
+      const maxGap = Math.min(MAX_FALLBACK_FRAME_GAP, MIN_FALLBACK_FRAME_GAP + Math.floor(Math.abs(frameVelocity) / 80));
+      for (let d = 1; d <= maxGap; d++) {
         const preferred = i - scrollDirection * d;
         if (preferred >= 0 && preferred < FRAME_COUNT && frames[preferred]) return preferred;
         const alternate = i + scrollDirection * d;
@@ -154,10 +162,11 @@ export function Stage({onProgress, reduceMotion}: Props) {
     };
 
     /** Cover-fit a frame into a rect, cropping around the jewel rather than the centre. */
-    const draw = (img: HTMLImageElement, rx: number, ry: number, rw: number, rh: number, fx: number, fy: number, zoom: number) => {
-      if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
-      const iw = img.naturalWidth;
-      const ih = img.naturalHeight;
+    const draw = (img: FrameImage, rx: number, ry: number, rw: number, rh: number, fx: number, fy: number, zoom: number) => {
+      if (img instanceof HTMLImageElement && !img.complete) return;
+      const iw = img instanceof HTMLImageElement ? img.naturalWidth : img.width;
+      const ih = img instanceof HTMLImageElement ? img.naturalHeight : img.height;
+      if (iw <= 0 || ih <= 0) return;
       const s = Math.max(rw / iw, rh / ih) * zoom;
       const vw = rw / s;
       const vh = rh / s;
@@ -169,6 +178,8 @@ export function Stage({onProgress, reduceMotion}: Props) {
     // ---- per-frame state ------------------------------------------------
     let playhead = 0;
     let previousU = 0;
+    let previousTargetFrame = 0;
+    let previousTargetTime = performance.now();
     let last = performance.now();
     let renderElapsed = 0;
     let dirty = true;
@@ -326,7 +337,13 @@ export function Stage({onProgress, reduceMotion}: Props) {
 
       if (!W) return;
 
-      frameWindow.update(Math.round(playhead * FPS));
+      const targetFrame = Math.round(playhead * FPS);
+      const targetElapsed = Math.max(1, now - previousTargetTime);
+      const instantVelocity = ((targetFrame - previousTargetFrame) * 1000) / targetElapsed;
+      frameVelocity += (instantVelocity - frameVelocity) * (1 - Math.exp(-targetElapsed / 80));
+      previousTargetFrame = targetFrame;
+      previousTargetTime = now;
+      frameWindow.update(targetFrame, frameVelocity);
 
       // Keep scroll/UI updates at native refresh, but cap the expensive film draw at 60 fps.
       renderElapsed += frameMs;
