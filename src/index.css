@@ -46,9 +46,14 @@ html {
   background: var(--color-ink);
   color: var(--color-bone);
   overflow-x: clip;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+}
+html::-webkit-scrollbar {
+  display: none;
 }
 .film-grade {
   filter: contrast(1.1) saturate(1.12) brightness(1.01);
