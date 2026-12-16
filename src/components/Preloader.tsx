@@ -5,7 +5,7 @@ import {brand} from '../content';
  * Holds the page on the wordmark while the hero frame and a coarse spread of
  * the film decode, then lifts like a curtain. Gives up waiting after 6 s.
  */
-export function Preloader({progress}: {progress: number}) {
+export function Preloader({progress, reduceMotion}: {progress: number; reduceMotion: boolean}) {
   const [gone, setGone] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const done = progress >= 1 || timedOut;
@@ -17,9 +17,9 @@ export function Preloader({progress}: {progress: number}) {
 
   useEffect(() => {
     if (!done) return;
-    const t = window.setTimeout(() => setGone(true), 1600);
+    const t = window.setTimeout(() => setGone(true), reduceMotion ? 0 : 1600);
     return () => window.clearTimeout(t);
-  }, [done]);
+  }, [done, reduceMotion]);
 
   if (gone) return null;
 

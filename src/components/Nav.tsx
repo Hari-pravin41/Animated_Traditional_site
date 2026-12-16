@@ -1,6 +1,6 @@
 import {useEffect, useState} from 'react';
 import {brand, nav} from '../content';
-import {bagCount, bagStore, useBag, useFlash} from '../lib/bag';
+import {bagCount, bagStore, useBag, useBagOpen, useFlash} from '../lib/bag';
 import {navigateTo} from '../lib/scroll';
 
 /**
@@ -9,6 +9,7 @@ import {navigateTo} from '../lib/scroll';
  */
 export function Nav() {
   const bag = useBag();
+  const open = useBagOpen();
   const flash = useFlash();
   const count = bagCount(bag);
   const [bump, setBump] = useState(0);
@@ -48,15 +49,17 @@ export function Nav() {
               e.preventDefault();
               navigateTo('#set');
             }}
-            className="label text-white/85 hover:text-white md:hidden"
+            className="label flex min-h-11 items-center px-2 text-white/85 hover:text-white md:hidden"
           >
             Shop the set
           </a>
           <button
             type="button"
             onClick={() => bagStore.setOpen(true)}
-            className="label flex items-center gap-2 text-white/85 hover:text-white"
-            aria-label={`Open bag, ${count} item${count === 1 ? '' : 's'}`}
+            className="label flex min-h-11 items-center gap-2 px-2 text-white/85 hover:text-white"
+            aria-label={`Open shopping bag, ${count} item${count === 1 ? '' : 's'}`}
+            aria-expanded={open}
+            aria-controls="shopping-bag"
           >
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2">
               <path d="M3 5.5h10l-.8 8.5H3.8L3 5.5Z" />

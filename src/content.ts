@@ -147,7 +147,7 @@ export const promise = {
     ['Certified', 'Every piece carries a BIS hallmark and a certificate of gold purity and stone quality.'],
     ['Insured delivery', 'Signature on delivery, fully insured door to door, in every country we ship to.'],
     ['30-day returns', 'Unworn pieces can be returned within 30 days for a full refund. Engraved pieces are final.'],
-    ['Ring sizing', 'Free resizing within the first year. Choose your size at checkout or book a fitting.'],
+    ['Ring sizing', 'This demo has no size selector; the concept collection would arrange ring fit through a private viewing.'],
   ] as [string, string][],
 };
 

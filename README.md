@@ -18,11 +18,15 @@ Between holds the film plays faster; inside a hold it plays slowly while the car
 
 ## How it stays smooth and sharp
 - **Adaptive frame rendering:** adjacent interpolated frames blend while scrolling; when scrolling stops, the nearest frame is shown sharply.
-- **Balanced render budget:** the film canvas renders at up to 60 fps; scroll and UI updates follow the display refresh. A low-latency context and capped backing resolution reduce GPU work.
-- **Rolling frame cache:** consecutive 48 fps frames load around the current playhead and are evicted outside the window, keeping decoded-image memory bounded.
+- **Balanced render budget:** the film canvas renders at up to 60 fps, skips work outside the viewport, and shares one display-synced animation loop that pauses in hidden tabs. A hardware-aware backing resolution and avoiding unchanged canvas resets reduce GPU work.
+- **Rolling frame cache:** the current playhead (including the opening hero) loads first, then nearby 48 fps frames follow scroll direction; obsolete fetches are aborted and frames outside the window are evicted. If the exact frame is not ready, the canvas holds or uses a frame at most two frames away rather than jumping to a distant image.
 - **Motion-interpolated frames:** the 24 fps source is converted to 48 fps offline so scrolling has more unique motion frames to display.
-- **Three frame sets:** `d` 1920 px (desktop) and `m` 810×1440 portrait crops (phones) use 48 fps; `x` 2560 px source-rate frames sharpen the active card when scrolling stops.
+- **Three frame sets:** `d` 1920 px (desktop) and `m` 810×1440 portrait crops (phones) use 48 fps; `x` 2560 px source-rate frames sharpen the active card after scrolling stops, so they do not compete with the film while scrubbing.
+- **Reduced-motion mode:** keeps a still frame for each chapter, skips dust and parallax, and loads only the frame currently needed.
+- **Mobile controls:** product cards can scroll within the bottom sheet on short screens, respect the device safe area, and keep actions comfortably tappable.
 - **Camera feel:** a light sway that follows the mouse, a slow idle breath, floating gold dust and a gentle colour grade.
+
+The bag and viewing forms are prototypes only. Email addresses are not stored or sent, and no payment or order is created.
 
 ## Changing the video
 `npm run frames -- my-video.mp4` (needs ffmpeg with `minterpolate` and ffprobe) rewrites `public/frames/{d,m,x}`, `src/film.ts` and `public/og.jpg` at 48 fps.

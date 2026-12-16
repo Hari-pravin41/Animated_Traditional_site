@@ -32,12 +32,17 @@ export function BagDrawer() {
       if (e.key === 'Escape') return bagStore.setOpen(false);
       if (e.key !== 'Tab' || !panel.current) return;
       const f = Array.from(
-        panel.current.querySelectorAll<HTMLElement>('button:not([disabled]), input, a[href], [tabindex]:not([tabindex="-1"])'),
+        panel.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"]):not([disabled])',
+        ),
       );
       if (!f.length) return;
       const first = f[0];
       const last = f[f.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      if (!panel.current.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -72,7 +77,7 @@ export function BagDrawer() {
           <span className="text-[13px] whitespace-nowrap">
             <span className="text-bone/72">Added</span> {toast}
           </span>
-          <button type="button" onClick={() => bagStore.setOpen(true)} className="label rounded-full bg-bone px-4 py-2 text-ink">
+          <button type="button" onClick={() => bagStore.setOpen(true)} className="label min-h-11 rounded-full bg-bone px-4 py-2 text-ink">
             View bag
           </button>
         </div>
@@ -87,9 +92,11 @@ export function BagDrawer() {
 
       <aside
         ref={panel}
-        aria-label="Shopping bag"
+        id="shopping-bag"
+        aria-labelledby="bag-title"
         role="dialog"
         aria-modal={open}
+        aria-hidden={!open}
         inert={!open}
         data-lenis-prevent
         className={`fixed inset-y-0 right-0 z-50 flex w-full max-w-[460px] flex-col bg-ink-2 text-bone transition-transform duration-[900ms] ease-drawer ${
@@ -97,10 +104,10 @@ export function BagDrawer() {
         }`}
       >
         <div className="flex items-center justify-between border-b border-bone/10 px-7 py-6">
-          <p className="display text-[34px]">
+          <h2 id="bag-title" className="display text-[34px]">
             Your <em className="text-gold">bag</em>
-          </p>
-          <button type="button" ref={closeBtn} onClick={() => bagStore.setOpen(false)} className="label text-bone/70 hover:text-bone">
+          </h2>
+          <button type="button" ref={closeBtn} onClick={() => bagStore.setOpen(false)} className="label flex min-h-11 items-center px-2 text-bone/70 hover:text-bone">
             Close ✕
           </button>
         </div>
@@ -130,7 +137,7 @@ export function BagDrawer() {
                     <p className="mt-1 text-[12px] text-bone/68">{p.material}</p>
                     <div className="mt-auto flex items-center justify-between pt-3">
                       <div className="label flex items-center rounded-full border border-bone/15 text-bone/70">
-                        <button type="button" aria-label="Decrease" className="px-3 py-1.5" onClick={() => bagStore.set(p.id, bag[p.id] - 1)}>
+                        <button type="button" aria-label="Decrease" className="min-h-11 min-w-11" onClick={() => bagStore.set(p.id, bag[p.id] - 1)}>
                           −
                         </button>
                         <span className="w-4 text-center tabular-nums">{bag[p.id]}</span>
@@ -138,7 +145,7 @@ export function BagDrawer() {
                           type="button"
                           aria-label="Increase"
                           disabled={bag[p.id] >= MAX_BAG_QTY}
-                          className="px-3 py-1.5 disabled:cursor-not-allowed disabled:opacity-35"
+                          className="min-h-11 min-w-11 disabled:cursor-not-allowed disabled:opacity-35"
                           onClick={() => bagStore.set(p.id, bag[p.id] + 1)}
                         >
                           +
@@ -153,7 +160,7 @@ export function BagDrawer() {
           )}
         </div>
 
-        <div className="border-t border-bone/10 px-7 pt-5 pb-7">
+        <div className="mobile-safe-bottom border-t border-bone/10 px-7 pt-5 pb-7">
           <div className="flex items-baseline justify-between">
             <p className="label text-bone/70">
               Subtotal · {count} item{count === 1 ? '' : 's'}
@@ -163,7 +170,7 @@ export function BagDrawer() {
           <p className="mt-1 text-[11.5px] text-bone/62">Complimentary insured delivery and engraving.</p>
           {sent ? (
             <div role="status" className="mt-5 rounded-2xl border border-gold/30 bg-ink-3 p-4 text-[13px] leading-[1.5] text-bone/80">
-              <span className="text-gold">Demo only.</span> No email, payment, or order was sent.
+              <span className="text-gold">Demo only.</span> Your email was not stored or sent, and no order was created.
               <button type="button" onClick={() => setSent(false)} className="label mt-3 block text-bone/65 hover:text-bone">
                 Edit request
               </button>
@@ -182,17 +189,19 @@ export function BagDrawer() {
               <input
                 id="bag-email"
                 type="email"
+                autoComplete="email"
                 required
                 placeholder="you@example.com"
+                aria-describedby="bag-request-note"
                 disabled={!lines.length}
                 className="h-12 rounded-full border border-bone/20 bg-transparent px-5 text-[14px] text-bone placeholder:text-bone/68 focus:border-gold focus:outline-none disabled:opacity-40"
               />
               <button type="submit" disabled={!lines.length} className="glint label h-13 w-full rounded-full bg-gold py-4 text-ink transition-opacity disabled:opacity-30">
-                <span className="relative z-10">Request these pieces</span>
+                <span className="relative z-10">Preview request</span>
               </button>
             </form>
           )}
-          <p className="mt-3 text-center text-[10.5px] text-bone/60">Demo only — no email is sent and no payment or order is created.</p>
+          <p id="bag-request-note" className="mt-3 text-center text-[10.5px] text-bone/65">Demo only — your email is not stored or sent; no payment or order is created.</p>
         </div>
       </aside>
     </>

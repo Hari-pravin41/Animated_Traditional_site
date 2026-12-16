@@ -2,7 +2,7 @@ import {useEffect, useRef} from 'react';
 import {FPS, FRAME_COUNT, SOURCE_FPS, createFrameWindowLoader, lowBandwidth, type FrameSet} from '../lib/frames';
 import {clamp, pinProgress, range} from '../lib/math';
 import {onFrame} from '../lib/scroll';
-import {CARDS, HERO_OUT, HI_RANGES, OUTRO_IN, RAIL, REMAP, cardAmount, chapterAt, focalAt, holdAmount} from '../lib/timeline';
+import {CARDS, HERO_OUT, HI_RANGES, OUTRO_IN, PIECES, RAIL, REMAP, cardAmount, chapterAt, focalAt, holdAmount} from '../lib/timeline';
 import {products} from '../content';
 import {HeroCopy} from './HeroCopy';
 import {ProductCard} from './ProductCard';
@@ -13,6 +13,7 @@ import {ChapterRail} from './ChapterRail';
 const READY_AT = 12;
 const MAX_CANVAS_FPS = 60;
 const CANVAS_FRAME_MS = 1000 / MAX_CANVAS_FPS;
+const MAX_FALLBACK_FRAME_GAP = 2;
 
 type Props = {onProgress: (loaded: number) => void; reduceMotion: boolean};
 
@@ -28,16 +29,21 @@ export function Stage({onProgress, reduceMotion}: Props) {
   useEffect(() => {
     const section = root.current!;
     const canvas = canvasRef.current!;
+    const hardware = navigator as Navigator & {deviceMemory?: number};
+    const constrainedDevice =
+      (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 4) ||
+      (hardware.deviceMemory !== undefined && hardware.deviceMemory <= 4);
     // Ask the browser to present scroll-scrubbed frames with lower latency.
     const ctx = canvas.getContext('2d', {alpha: false, desynchronized: true})!;
     const frames: (HTMLImageElement | undefined)[] = new Array(FRAME_COUNT);
     let loaded = 0;
+    const readyAt = reduceMotion ? 1 : READY_AT;
 
     const mobile = () => window.innerWidth < 768;
     const set: FrameSet = mobile() ? 'm' : 'd';
     const dataSaver = lowBandwidth();
-    const behind = dataSaver ? 4 : 8;
-    const ahead = dataSaver ? 12 : 24;
+    const behind = reduceMotion ? 0 : dataSaver ? 4 : 8;
+    const ahead = reduceMotion ? 0 : dataSaver ? 12 : 24;
     // Load sharp frames only for the card currently on screen.
     const hires: (HTMLImageElement | undefined)[] = new Array(FRAME_COUNT);
     let hiWindow: ReturnType<typeof createFrameWindowLoader> | undefined;
@@ -49,7 +55,7 @@ export function Stage({onProgress, reduceMotion}: Props) {
       hiCard = -1;
     };
     const startHi = (card: number) => {
-      if (card < 0 || set !== 'd' || dataSaver) {
+      if (card < 0 || set !== 'd' || dataSaver || reduceMotion) {
         if (hiCard !== -1) clearHi();
         return;
       }
@@ -77,7 +83,6 @@ export function Stage({onProgress, reduceMotion}: Props) {
       }
       hiWindow?.update(Math.round(playhead * SOURCE_FPS));
     };
-    const sampleGap = 1;
     const frameWindow = createFrameWindowLoader(
       set,
       behind,
@@ -85,7 +90,7 @@ export function Stage({onProgress, reduceMotion}: Props) {
       (i, img) => {
         frames[i] = img;
         loaded++;
-        if (loaded <= READY_AT + 1) onProgress(Math.min(1, loaded / READY_AT));
+        if (loaded <= readyAt + 1) onProgress(Math.min(1, loaded / readyAt));
         dirty = true;
       },
       (i) => {
@@ -99,26 +104,41 @@ export function Stage({onProgress, reduceMotion}: Props) {
     let H = 0;
     let dpr = 1;
     const resize = () => {
-      dpr = Math.min(mobile() ? 1.5 : 1.25, window.devicePixelRatio || 1);
+      const maxDpr = mobile() ? (constrainedDevice ? 1.25 : 1.5) : (constrainedDevice ? 1 : 1.25);
+      const nextDpr = Math.min(maxDpr, window.devicePixelRatio || 1);
       W = canvas.clientWidth;
       H = canvas.clientHeight;
-      canvas.width = Math.round(W * dpr);
-      canvas.height = Math.round(H * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.imageSmoothingQuality = 'medium';
-      if (dustRef.current) {
-        dustRef.current.width = W;
-        dustRef.current.height = H;
+      const nextWidth = Math.round(W * nextDpr);
+      const nextHeight = Math.round(H * nextDpr);
+      const backingSizeChanged = canvas.width !== nextWidth || canvas.height !== nextHeight;
+      if (backingSizeChanged) {
+        canvas.width = nextWidth;
+        canvas.height = nextHeight;
       }
-      dirty = true;
+      if (backingSizeChanged || dpr !== nextDpr) {
+        dpr = nextDpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.imageSmoothingQuality = 'medium';
+        dirty = true;
+      }
+      const dustCanvas = dustRef.current;
+      if (dustCanvas && (dustCanvas.width !== W || dustCanvas.height !== H)) {
+        dustCanvas.width = W;
+        dustCanvas.height = H;
+        dirty = true;
+      }
     };
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
 
+    let scrollDirection = 1;
     const nearest = (i: number) => {
-      for (let d = 0; d < FRAME_COUNT; d++) {
-        if (frames[i - d]) return frames[i - d]!;
-        if (frames[i + d]) return frames[i + d]!;
+      if (frames[i]) return i;
+      for (let d = 1; d <= MAX_FALLBACK_FRAME_GAP; d++) {
+        const preferred = i - scrollDirection * d;
+        if (preferred >= 0 && preferred < FRAME_COUNT && frames[preferred]) return preferred;
+        const alternate = i + scrollDirection * d;
+        if (alternate >= 0 && alternate < FRAME_COUNT && frames[alternate]) return alternate;
       }
       return undefined;
     };
@@ -129,7 +149,8 @@ export function Stage({onProgress, reduceMotion}: Props) {
         const hiIndex = i % 2 === 0 ? i : i - 1;
         if (hires[hiIndex]) return hires[hiIndex]!;
       }
-      return nearest(i);
+      const nearestIndex = nearest(i);
+      return nearestIndex === undefined ? undefined : frames[nearestIndex];
     };
 
     /** Cover-fit a frame into a rect, cropping around the jewel rather than the centre. */
@@ -161,15 +182,19 @@ export function Stage({onProgress, reduceMotion}: Props) {
 
     const styleCard = (el: HTMLElement, e: number, side: 'left' | 'right', isMobile: boolean) => {
       const off = (1 - e) * 100;
-      el.style.transform = isMobile
-        ? `translate3d(0, ${off}%, 0)`
-        : `translate3d(${side === 'left' ? -off : off}%, 0, 0)`;
+      el.style.transform = reduceMotion
+        ? 'none'
+        : isMobile
+          ? `translate3d(0, ${off}%, 0)`
+          : `translate3d(${side === 'left' ? -off : off}%, 0, 0)`;
       el.style.visibility = e < 0.002 ? 'hidden' : 'visible';
       el.style.pointerEvents = e > 0.6 ? 'auto' : 'none';
+      el.inert = e <= 0.6;
+      el.setAttribute('aria-hidden', String(e <= 0.6));
       el.querySelectorAll<HTMLElement>('[data-k]').forEach((n, i) => {
-        const t = clamp((e - 0.3 - i * 0.06) / 0.45);
+        const t = reduceMotion ? Number(e > 0.6) : clamp((e - 0.3 - i * 0.06) / 0.45);
         n.style.opacity = String(t);
-        n.style.transform = `translate3d(0, ${(1 - t) * 22}px, 0)`;
+        n.style.transform = `translate3d(0, ${reduceMotion ? 0 : (1 - t) * 22}px, 0)`;
       });
     };
 
@@ -219,19 +244,21 @@ export function Stage({onProgress, reduceMotion}: Props) {
       last = now;
       const {p: u, rect} = pinProgress(section);
       const isScrolling = Math.abs(u - previousU) > 0.00001;
+      if (u > previousU) scrollDirection = 1;
+      else if (u < previousU) scrollDirection = -1;
       previousU = u;
       const onScreen = rect.bottom > 0 && rect.top < window.innerHeight;
+      if (!onScreen) return;
       const isMobile = mobile();
-
-      playhead = REMAP.at(u);
 
       // Cards
       let active = -1;
       let activeE = 0;
       CARDS.forEach((w, i) => {
         const e = cardAmount(u, w);
-        if (e !== cardE[i]) {
-          cardE[i] = e;
+        const visualE = reduceMotion ? Number(e > 0.6) : e;
+        if (visualE !== cardE[i]) {
+          cardE[i] = visualE;
           const el = cardRefs.current[i];
           if (el) styleCard(el, e, w.side, isMobile);
           dirty = true;
@@ -241,39 +268,52 @@ export function Stage({onProgress, reduceMotion}: Props) {
           active = i;
         }
       });
-      startHi(active);
+      playhead = reduceMotion
+        ? active >= 0
+          ? (PIECES[active].t0 + PIECES[active].t1) / 2
+          : u >= OUTRO_IN[0]
+            ? REMAP.at(1)
+            : 0
+        : REMAP.at(u);
+      if (isScrolling) {
+        if (hiCard !== -1) clearHi();
+      } else {
+        startHi(active);
+      }
 
       // Hero copy blurs away in a stagger.
       const hk = range(u, HERO_OUT[0], HERO_OUT[1]);
-      if (hk !== heroK) {
-        heroK = hk;
+      const heroState = reduceMotion ? Number(hk >= 1) : hk;
+      if (heroState !== heroK) {
+        heroK = heroState;
         if (!heroNodes.length) heroNodes = heroEls();
         const stagger = 0.4 / Math.max(1, heroNodes.length - 1);
         heroNodes.forEach((n, i) => {
           const k = clamp((hk - i * stagger) / 0.6);
-          n.style.opacity = String(1 - k);
-          n.style.filter = k > 0.001 ? `blur(${(k * 14).toFixed(2)}px)` : 'none';
-          n.style.transform = `translate3d(0, ${(-k * 26).toFixed(1)}px, 0)`;
+          n.style.opacity = String(reduceMotion ? Number(heroState < 1) : 1 - k);
+          n.style.filter = reduceMotion || k <= 0.001 ? 'none' : `blur(${(k * 14).toFixed(2)}px)`;
+          n.style.transform = reduceMotion ? 'none' : `translate3d(0, ${(-k * 26).toFixed(1)}px, 0)`;
         });
-        if (heroRef.current) heroRef.current.style.visibility = hk >= 1 ? 'hidden' : 'visible';
+        if (heroRef.current) heroRef.current.style.visibility = heroState >= 1 ? 'hidden' : 'visible';
       }
 
       // Outro lines rise out of their masks.
       const ok = range(u, OUTRO_IN[0], OUTRO_IN[1]);
-      if (ok !== outroK && outroRef.current) {
-        outroK = ok;
-        outroRef.current.style.visibility = ok <= 0 ? 'hidden' : 'visible';
+      const outroState = reduceMotion ? Number(ok > 0) : ok;
+      if (outroState !== outroK && outroRef.current) {
+        outroK = outroState;
+        outroRef.current.style.visibility = outroState <= 0 ? 'hidden' : 'visible';
         outroRef.current.querySelectorAll<HTMLElement>('[data-line]').forEach((n, i) => {
           const t = clamp((ok - i * 0.18) / 0.7);
           const e = 1 - Math.pow(1 - t, 3);
-          n.style.transform = `translate3d(0, ${(1 - e) * 110}%, 0)`;
+          n.style.transform = reduceMotion ? 'none' : `translate3d(0, ${(1 - e) * 110}%, 0)`;
         });
         dirty = true;
       }
 
       // Chapter rail
       const chapter = chapterAt(u);
-      const fill = range(u, RAIL[0], RAIL[1]);
+      const fill = reduceMotion ? 0 : range(u, RAIL[0], RAIL[1]);
       const rs = `${chapter}|${fill.toFixed(3)}`;
       if (rs !== railState && railRef.current) {
         railState = rs;
@@ -284,7 +324,7 @@ export function Stage({onProgress, reduceMotion}: Props) {
         rail.querySelectorAll<HTMLElement>('[data-ch]').forEach((n, i) => n.toggleAttribute('data-on', i === chapter));
       }
 
-      if (!onScreen || !W) return;
+      if (!W) return;
 
       frameWindow.update(Math.round(playhead * FPS));
 
@@ -306,20 +346,16 @@ export function Stage({onProgress, reduceMotion}: Props) {
       const blend = isScrolling && !reduceMotion;
       let left = blend ? Math.floor(f) : Math.round(f);
       let right = blend ? Math.ceil(f) : left;
-      if (blend) {
-        // Bracket loaded samples so sparse travel frames blend across their actual gap.
-        while (left > 0 && !frames[left]) left--;
-        while (right < FRAME_COUNT - 1 && !frames[right]) right++;
-        if (!frames[left]) left = right;
-        if (!frames[right]) right = left;
-        if (right - left > sampleGap) {
-          const closest = f - left <= right - f ? left : right;
-          left = closest;
-          right = closest;
-        }
+      if (blend && !(left !== right && frames[left] && frames[right])) {
+        const closest = nearest(Math.round(f));
+        if (closest === undefined) return;
+        left = closest;
+        right = closest;
       }
       const mix = left === right ? 0 : clamp((f - left) / (right - left));
-      const key = `${left}|${right}|${blend ? mix.toFixed(2) : 0}|${active}|${activeE.toFixed(4)}|${ok.toFixed(3)}|${u.toFixed(4)}`;
+      const activeAmount = reduceMotion ? Number(activeE > 0.6) : activeE;
+      const drawOutro = reduceMotion ? Number(ok > 0) : ok;
+      const key = `${left}|${right}|${blend ? mix.toFixed(2) : 0}|${active}|${activeAmount.toFixed(4)}|${drawOutro.toFixed(3)}|${reduceMotion ? 'still' : u.toFixed(4)}`;
       if (!dirty && key === lastKey) return;
       lastKey = key;
       dirty = false;
@@ -335,9 +371,9 @@ export function Stage({onProgress, reduceMotion}: Props) {
       if (active >= 0) {
         const card = cardRefs.current[active];
         if (isMobile) {
-          rh = H - (card?.offsetHeight ?? H * 0.66) * activeE;
+          rh = H - (card?.offsetHeight ?? H * 0.66) * activeAmount;
         } else {
-          const cw = (card?.offsetWidth ?? W * 0.42) * activeE;
+          const cw = (card?.offsetWidth ?? W * 0.42) * activeAmount;
           rw = W - cw;
           if (CARDS[active].side === 'left') rx = cw;
         }
@@ -351,7 +387,7 @@ export function Stage({onProgress, reduceMotion}: Props) {
       const fy = fy0 + py * 0.01 + breathY;
       // Lean in while a card is open, plus a slow drift through each hold.
       const hold = active >= 0 ? holdAmount(u, CARDS[active]) : 0;
-      const zoom = 1.04 + 0.06 * activeE + 0.035 * hold * activeE;
+      const zoom = reduceMotion ? 1.04 : 1.04 + 0.06 * activeE + 0.035 * hold * activeE;
 
       ctx.globalAlpha = 1;
       draw(img, rx, ry, rw, rh, fx, fy, zoom);
@@ -362,14 +398,15 @@ export function Stage({onProgress, reduceMotion}: Props) {
       }
 
       // Dim under the outro type.
-      if (ok > 0) {
-        ctx.fillStyle = `rgba(11,7,5,${(ok * 0.5).toFixed(3)})`;
+      if (drawOutro > 0) {
+        ctx.fillStyle = `rgba(11,7,5,${(drawOutro * 0.5).toFixed(3)})`;
         ctx.fillRect(0, 0, W, H);
       }
     };
 
     const off = onFrame(tick);
     const onResize = () => {
+      resize();
       cardE.fill(-1);
       dirty = true;
     };

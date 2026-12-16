@@ -20,7 +20,7 @@ export function Footer() {
             </p>
             {done ? (
               <p role="status" className="mt-6 max-w-[440px] text-[14px] leading-[1.5] text-bone/80">
-                <span className="text-gold">Demo only.</span> No email was sent and no viewing request was submitted.
+                <span className="text-gold">Demo only.</span> Your email was not stored or sent, and no viewing request was submitted.
               </p>
             ) : (
               <form
@@ -35,19 +35,20 @@ export function Footer() {
                   name="email"
                   type="email"
                   required
+                  autoComplete="email"
                   placeholder="Your email"
-                  aria-label="Email for a private viewing"
+                  aria-label="Email for a private viewing request"
                   aria-describedby="viewing-form-note"
                   className="flex-1 bg-transparent py-2 text-[14px] text-bone placeholder:text-bone/72 focus:outline-none"
                 />
-                <button type="submit" className="label text-bone/80 hover:text-gold">
-                  Request →
+                <button type="submit" className="label flex min-h-11 items-center px-2 text-bone/80 hover:text-gold">
+                  Preview request →
                 </button>
               </form>
             )}
             {!done && (
               <p id="viewing-form-note" className="mt-3 text-[11.5px] text-bone/65">
-                Demo only — this form does not send email.
+                Demo only — your email is not stored or sent.
               </p>
             )}
           </div>

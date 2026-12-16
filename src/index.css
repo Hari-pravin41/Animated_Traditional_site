@@ -157,6 +157,7 @@ body {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0.01ms !important;
   }
   [data-reveal] { opacity: 1; transform: none; filter: none; }
 }
@@ -178,4 +179,10 @@ body {
 }
 html {
   scroll-padding-top: 80px;
+}
+
+@media (max-width: 767px) {
+  .mobile-safe-bottom {
+    padding-bottom: max(1.5rem, calc(1rem + env(safe-area-inset-bottom)));
+  }
 }

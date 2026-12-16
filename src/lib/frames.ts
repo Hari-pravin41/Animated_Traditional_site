@@ -21,18 +21,24 @@ export type FrameSet = 'd' | 'm' | 'x';
 export const frameUrl = (set: FrameSet, i: number) =>
   `${import.meta.env.BASE_URL}frames/${set}/c${String(i + 1).padStart(3, '0')}.webp`;
 
-function loadOne(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.decoding = 'async';
-    img.src = src;
-    const done = () => {
-      if (img.complete && img.naturalWidth > 0) resolve(img);
-      else reject(new Error(`Failed to decode ${src}`));
-    };
-    img.decode().then(done, () => (img.complete ? done() : (img.onload = done)));
-    img.onerror = () => reject(new Error(`Failed to load ${src}`));
-  });
+async function loadOne(src: string, signal: AbortSignal): Promise<HTMLImageElement> {
+  const response = await fetch(src, {signal});
+  if (!response.ok) throw new Error(`Failed to load ${src}: ${response.status}`);
+
+  const blob = await response.blob();
+  if (signal.aborted) throw new DOMException('Frame request aborted', 'AbortError');
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.decoding = 'async';
+  img.dataset.frameSrc = src;
+  img.src = url;
+  try {
+    await img.decode();
+    if (signal.aborted) throw new DOMException('Frame request aborted', 'AbortError');
+    return img;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /** True on Data Saver or a 2G/3G-class connection: use a smaller rolling frame window. */
@@ -41,7 +47,7 @@ export function lowBandwidth(): boolean {
   return !!c && (c.saveData === true || c.effectiveType === 'slow-2g' || c.effectiveType === '2g' || c.effectiveType === '3g');
 }
 
-/** Loads frames around the playhead and releases frames that leave the rolling window. */
+/** Keeps a direction-aware frame window; obsolete fetches are aborted as the playhead moves. */
 export function createFrameWindowLoader(
   set: FrameSet,
   behind: number,
@@ -53,7 +59,7 @@ export function createFrameWindowLoader(
 ) {
   const queue: number[] = [];
   const queued = new Set<number>();
-  const inFlight = new Set<number>();
+  const inFlight = new Map<number, AbortController>();
   const cached = new Set<number>();
   let desired = new Set<number>();
   let center = -1;
@@ -64,20 +70,28 @@ export function createFrameWindowLoader(
     while (!cancelled && activeWorkers < 4 && queue.length) {
       const i = queue.shift()!;
       queued.delete(i);
-      inFlight.add(i);
+      const controller = new AbortController();
+      inFlight.set(i, controller);
       activeWorkers++;
-      void loadOne(frameUrl(set, i))
+      let aborted = false;
+      void loadOne(frameUrl(set, i), controller.signal)
         .then((img) => {
           if (cancelled || !desired.has(i)) return;
           cached.add(i);
           onFrame(i, img);
         })
         .catch((error: unknown) => {
-          if (!cancelled && desired.has(i)) console.error(`Could not load film frame ${i + 1}`, error);
+          aborted = error instanceof DOMException && error.name === 'AbortError';
+          if (!cancelled && desired.has(i) && !aborted) console.error(`Could not load film frame ${i + 1}`, error);
         })
         .finally(() => {
           activeWorkers--;
-          inFlight.delete(i);
+          if (inFlight.get(i) === controller) inFlight.delete(i);
+          if (aborted && !cancelled && desired.has(i) && !cached.has(i) && !inFlight.has(i) && !queued.has(i)) {
+            queued.add(i);
+            if (i === center) queue.unshift(i);
+            else queue.push(i);
+          }
           pump();
         });
     }
@@ -90,10 +104,16 @@ export function createFrameWindowLoader(
 
     const direction = center < 0 || nextCenter >= center ? 1 : -1;
     center = nextCenter;
-    const start = Math.max(firstFrame, center - behind);
-    const end = Math.min(lastFrame, center + ahead);
+    const behindCount = direction > 0 ? behind : ahead;
+    const aheadCount = direction > 0 ? ahead : behind;
+    const start = Math.max(firstFrame, center - behindCount);
+    const end = Math.min(lastFrame, center + aheadCount);
     desired = new Set<number>();
     for (let i = start; i <= end; i++) desired.add(i);
+
+    for (const [i, controller] of inFlight) {
+      if (!desired.has(i)) controller.abort();
+    }
 
     for (const i of cached) {
       if (!desired.has(i)) {
@@ -102,14 +122,12 @@ export function createFrameWindowLoader(
       }
     }
 
-    const pending = new Set(queue);
     queue.length = 0;
     queued.clear();
     const enqueue = (i: number) => {
       if (desired.has(i) && !cached.has(i) && !inFlight.has(i) && !queued.has(i)) {
         queued.add(i);
         queue.push(i);
-        pending.delete(i);
       }
     };
     enqueue(center);
@@ -117,7 +135,6 @@ export function createFrameWindowLoader(
       enqueue(center + direction * distance);
       enqueue(center - direction * distance);
     }
-    for (const i of pending) enqueue(i);
     pump();
   };
 
@@ -126,6 +143,7 @@ export function createFrameWindowLoader(
     queue.length = 0;
     queued.clear();
     desired.clear();
+    for (const controller of inFlight.values()) controller.abort();
     for (const i of cached) onEvict(i);
     cached.clear();
   };

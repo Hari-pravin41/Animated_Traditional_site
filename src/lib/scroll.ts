@@ -14,7 +14,7 @@ let lenis: Lenis | null = null;
 export function startScroll(reducedMotion: boolean): () => void {
   if (!reducedMotion) {
     lenis = new Lenis({
-      lerp: 0.22,
+      lerp: 0.15,
       smoothWheel: true,
       wheelMultiplier: 0.9,
       syncTouch: false,
@@ -23,15 +23,43 @@ export function startScroll(reducedMotion: boolean): () => void {
   }
 
   let raf = 0;
+  let running = false;
+  const stop = () => {
+    if (!running) return;
+    running = false;
+    cancelAnimationFrame(raf);
+  };
   const loop = (time: number) => {
+    if (!running) return;
+    if (document.hidden) {
+      stop();
+      lenis?.reset();
+      return;
+    }
     lenis?.raf(time);
     subscribers.forEach((fn) => fn(time));
     raf = requestAnimationFrame(loop);
   };
-  raf = requestAnimationFrame(loop);
+  const start = () => {
+    if (running || document.hidden) return;
+    running = true;
+    raf = requestAnimationFrame(loop);
+  };
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      stop();
+      lenis?.reset();
+    } else {
+      lenis?.reset();
+      start();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  start();
 
   return () => {
-    cancelAnimationFrame(raf);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    stop();
     lenis?.destroy();
     lenis = null;
   };

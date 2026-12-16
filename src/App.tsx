@@ -23,7 +23,7 @@ export default function App() {
       >
         Skip the film
       </a>
-      <Preloader progress={progress} />
+      <Preloader progress={progress} reduceMotion={reduced} />
       <Nav />
       <main>
         <Stage onProgress={onProgress} reduceMotion={reduced} />

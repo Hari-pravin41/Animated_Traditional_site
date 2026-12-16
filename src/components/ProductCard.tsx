@@ -25,9 +25,12 @@ export function ProductCard({product, side, ref}: Props) {
     <aside
       ref={ref}
       aria-label={`${product.name.join(' ')} — add to bag`}
+      aria-hidden="true"
+      inert
       style={{visibility: 'hidden'}}
-      className={`absolute z-30 flex flex-col bg-bone text-ink will-change-transform
-        max-md:inset-x-0 max-md:bottom-0 max-md:h-[68svh] max-md:rounded-t-[26px] max-md:px-5 max-md:pt-5 max-md:pb-5
+      data-lenis-prevent
+      className={`absolute z-30 flex flex-col bg-bone text-ink will-change-transform mobile-safe-bottom
+        max-md:inset-x-0 max-md:bottom-0 max-md:h-[min(70svh,620px)] max-md:max-h-[calc(100svh_-_72px)] max-md:overflow-y-auto max-md:overscroll-contain max-md:rounded-t-[26px] max-md:px-4 max-md:pt-4
         md:inset-y-0 md:w-[clamp(420px,41vw,640px)] md:px-[clamp(28px,3vw,52px)] md:pt-24 md:pb-[clamp(20px,3vh,36px)]
         ${side === 'left' ? 'md:left-0' : 'md:right-0'}`}
     >
@@ -43,7 +46,7 @@ export function ProductCard({product, side, ref}: Props) {
           <p data-k className="label text-gold-deep">
             {product.eyebrow}
           </p>
-          <h3 data-k className="display mt-2 text-[clamp(40px,4.3vw,78px)] max-md:text-[40px]">
+          <h3 data-k className="display mt-2 text-[clamp(40px,4.3vw,78px)] max-md:text-[clamp(34px,9vw,40px)]">
             {product.name[0]} <em>{product.name[1]}</em>
           </h3>
           <p data-k className="mt-2 text-[13px] font-medium text-ink/70">
@@ -63,6 +66,8 @@ export function ProductCard({product, side, ref}: Props) {
         <img
           src={product.image}
           alt={`${product.name.join(' ')}, ${product.material}`}
+          loading="lazy"
+          decoding="async"
           className="photo-grade absolute inset-0 m-auto h-full w-full object-contain [mask-image:radial-gradient(closest-side,black_72%,transparent)]"
         />
         <figcaption className="label absolute bottom-3 left-4 text-ink/62">22K · Hand-cast</figcaption>
@@ -94,8 +99,8 @@ export function ProductCard({product, side, ref}: Props) {
             )}
           </span>
         </button>
-        <div className="label flex h-12 items-center rounded-full border border-ink/15 text-ink/70">
-          <button type="button" aria-label="Decrease quantity" className="h-full px-3.5" onClick={() => setQty((q) => Math.max(1, q - 1))}>
+        <div role="group" aria-label={`${product.name.join(' ')} quantity`} className="label flex h-12 items-center rounded-full border border-ink/15 text-ink/70">
+          <button type="button" aria-label="Decrease quantity" className="h-full min-w-11 px-2" onClick={() => setQty((q) => Math.max(1, q - 1))}>
             −
           </button>
           <span className="w-4 text-center tabular-nums" aria-live="polite">
@@ -105,13 +110,15 @@ export function ProductCard({product, side, ref}: Props) {
             type="button"
             aria-label="Increase quantity"
             disabled={qty >= MAX_BAG_QTY}
-            className="h-full px-3.5 disabled:cursor-not-allowed disabled:opacity-35"
+            className="h-full min-w-11 px-2 disabled:cursor-not-allowed disabled:opacity-35"
             onClick={() => setQty((q) => Math.min(MAX_BAG_QTY, q + 1))}
           >
             +
           </button>
         </div>
-        <p className="display ml-1 text-[clamp(26px,2.2vw,36px)] whitespace-nowrap">{formatPrice(product.price * qty)}</p>
+        <p aria-live="polite" className="display ml-1 text-[clamp(26px,2.2vw,36px)] whitespace-nowrap max-md:ml-0 max-md:text-[clamp(20px,5.6vw,24px)]">
+          {formatPrice(product.price * qty)}
+        </p>
       </div>
     </aside>
   );
