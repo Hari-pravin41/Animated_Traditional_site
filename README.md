@@ -18,6 +18,7 @@ Between holds the film plays faster; inside a hold it plays slowly while the car
 
 ## How it stays smooth and sharp
 - **Adaptive frame rendering:** loaded frames blend across their actual sample gap while scrolling; when scrolling stops, the nearest original frame is shown sharply.
+- **Lower render cost:** the canvas uses a low-latency context and caps its backing resolution at 1.25× on desktop and 1.5× on mobile.
 - **Progressive loading:** product holds load first; travel frames use every second source frame, or every fourth on data-saver connections.
 - **Three frame sets:** `d` 1920 px (desktop), `m` 810×1440 portrait crops that follow the jewel (phones), `x` 2560 px frames loaded only for the card currently on screen.
 - **Camera feel:** a light sway that follows the mouse, a slow idle breath, floating gold dust and a gentle colour grade.

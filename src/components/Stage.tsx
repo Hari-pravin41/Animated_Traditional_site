@@ -26,7 +26,8 @@ export function Stage({onProgress, reduceMotion}: Props) {
   useEffect(() => {
     const section = root.current!;
     const canvas = canvasRef.current!;
-    const ctx = canvas.getContext('2d', {alpha: false})!;
+    // Ask the browser to present scroll-scrubbed frames with lower latency.
+    const ctx = canvas.getContext('2d', {alpha: false, desynchronized: true})!;
     const frames: (HTMLImageElement | undefined)[] = new Array(FRAME_COUNT);
     let loaded = 0;
 
@@ -67,13 +68,13 @@ export function Stage({onProgress, reduceMotion}: Props) {
     let H = 0;
     let dpr = 1;
     const resize = () => {
-      dpr = Math.min(mobile() ? 2 : 1.5, window.devicePixelRatio || 1);
+      dpr = Math.min(mobile() ? 1.5 : 1.25, window.devicePixelRatio || 1);
       W = canvas.clientWidth;
       H = canvas.clientHeight;
       canvas.width = Math.round(W * dpr);
       canvas.height = Math.round(H * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.imageSmoothingQuality = 'high';
+      ctx.imageSmoothingQuality = 'medium';
       if (dustRef.current) {
         dustRef.current.width = W;
         dustRef.current.height = H;
