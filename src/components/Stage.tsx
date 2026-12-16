@@ -11,6 +11,8 @@ import {ChapterRail} from './ChapterRail';
 
 /** Frames the preloader waits for before lifting (coarse spread across the film). */
 const READY_AT = 12;
+const MAX_CANVAS_FPS = 60;
+const CANVAS_FRAME_MS = 1000 / MAX_CANVAS_FPS;
 
 type Props = {onProgress: (loaded: number) => void; reduceMotion: boolean};
 
@@ -112,6 +114,7 @@ export function Stage({onProgress, reduceMotion}: Props) {
     let playhead = 0;
     let previousU = 0;
     let last = performance.now();
+    let renderElapsed = 0;
     let dirty = true;
     let lastKey = '';
     const cardE = CARDS.map(() => 0);
@@ -176,7 +179,8 @@ export function Stage({onProgress, reduceMotion}: Props) {
     };
 
     const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
+      const frameMs = now - last;
+      const dt = Math.min(0.05, frameMs / 1000);
       last = now;
       const {p: u, rect} = pinProgress(section);
       const isScrolling = Math.abs(u - previousU) > 0.00001;
@@ -247,13 +251,19 @@ export function Stage({onProgress, reduceMotion}: Props) {
 
       if (!onScreen || !W) return;
 
+      // Keep scroll/UI updates at native refresh, but cap the expensive film draw at 60 fps.
+      renderElapsed += frameMs;
+      if (renderElapsed < CANVAS_FRAME_MS) return;
+      const renderDt = Math.min(0.05, renderElapsed / 1000);
+      renderElapsed %= CANVAS_FRAME_MS;
+
       // Sway towards the pointer, with a slow idle breath, so the shot feels hand-held.
       if (!reduceMotion && !isMobile) {
         px += (pxT - px) * (1 - Math.exp(-dt * 3));
         py += (pyT - py) * (1 - Math.exp(-dt * 3));
         dirty = true;
       }
-      if (!reduceMotion) drawDust(now, dt, u);
+      if (!reduceMotion) drawDust(now, renderDt, u);
 
       const f = clamp(playhead * FPS, 0, FRAME_COUNT - 1);
       const blend = isScrolling && !reduceMotion;
