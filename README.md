@@ -1,6 +1,6 @@
 # SVARNA — The Gopuram
 
-Scroll-film storefront driven by `Temple_Film_4K.mp4` (15 s, 24 fps, 360 frames).
+Scroll-film storefront driven by `Temple_Film_4K.mp4` (15 s, 24 fps source), motion-interpolated to 48 fps for the site.
 
 ## How the video maps to the scroll
 | Film time | Camera | Page |
@@ -17,14 +17,15 @@ These times live in `PIECES` in `src/lib/timeline.ts` (film seconds, jewel posit
 Between holds the film plays faster; inside a hold it plays slowly while the card is open.
 
 ## How it stays smooth and sharp
-- **Adaptive frame rendering:** loaded frames blend across their actual sample gap while scrolling; when scrolling stops, the nearest original frame is shown sharply.
+- **Adaptive frame rendering:** adjacent interpolated frames blend while scrolling; when scrolling stops, the nearest frame is shown sharply.
 - **Balanced render budget:** the film canvas renders at up to 60 fps; scroll and UI updates follow the display refresh. A low-latency context and capped backing resolution reduce GPU work.
-- **Progressive loading:** product holds load first; travel frames use every second source frame, or every fourth on data-saver connections.
-- **Three frame sets:** `d` 1920 px (desktop), `m` 810×1440 portrait crops that follow the jewel (phones), `x` 2560 px frames loaded only for the card currently on screen.
+- **Rolling frame cache:** consecutive 48 fps frames load around the current playhead and are evicted outside the window, keeping decoded-image memory bounded.
+- **Motion-interpolated frames:** the 24 fps source is converted to 48 fps offline so scrolling has more unique motion frames to display.
+- **Three frame sets:** `d` 1920 px (desktop) and `m` 810×1440 portrait crops (phones) use 48 fps; `x` 2560 px source-rate frames sharpen the active card when scrolling stops.
 - **Camera feel:** a light sway that follows the mouse, a slow idle breath, floating gold dust and a gentle colour grade.
 
 ## Changing the video
-`npm run frames -- my-video.mp4` (needs ffmpeg) rewrites `public/frames/{d,m,x}`, `src/film.ts` and `public/og.jpg`.
+`npm run frames -- my-video.mp4` (needs ffmpeg with `minterpolate` and ffprobe) rewrites `public/frames/{d,m,x}`, `src/film.ts` and `public/og.jpg` at 48 fps.
 Then update `PIECES` in `src/lib/timeline.ts` **and** `FOCAL_X` / `HI_RANGES` at the top of `scripts/make-frames.sh` for the new shot times, and run it again.
 
 Run: `npm install` then `npm run dev`.

@@ -3,38 +3,23 @@
  * scrubbing a <video> means async seeks that drop under fast scrolling, while
  * pre-decoded bitmaps make picking a frame an array index.
  *
- * Source: Temple_Film_4K.mp4, every frame at 24 fps. Three sets:
+ * Source: Temple_Film_4K.mp4, motion-interpolated to 48 fps. Three sets:
  *   d  1920 px landscape, the whole film (desktop)
  *   m  810 × 1440 portrait crops that follow the jewel (phones)
  *   x  2560 px landscape, only the frames around each card (desktop), swapped
- *      in so every landing is razor sharp. The Stage blends adjacent frames
- *      while scrolling, then selects a sharp source frame when motion stops.
+ *      in so every landing is razor sharp. The Stage keeps a small rolling
+ *      window of adjacent frames around the playhead.
  */
 
-import {FPS, FRAME_COUNT} from '../film';
+import {FPS, FRAME_COUNT, SOURCE_FPS} from '../film';
 
-export {FPS, FRAME_COUNT};
+export {FPS, FRAME_COUNT, SOURCE_FPS};
 export const DURATION = (FRAME_COUNT - 1) / FPS;
 
 export type FrameSet = 'd' | 'm' | 'x';
 
 export const frameUrl = (set: FrameSet, i: number) =>
   `${import.meta.env.BASE_URL}frames/${set}/c${String(i + 1).padStart(3, '0')}.webp`;
-
-/** Hold frames first, then a coarse-to-fine sample through the travelling shots. */
-function loadOrder(count: number, priority: number[], minStride = 2): number[] {
-  const seen = new Set<number>();
-  const order: number[] = [];
-  const push = (i: number) => {
-    if (i < 0 || i >= count || seen.has(i)) return;
-    seen.add(i);
-    order.push(i);
-  };
-  priority.forEach(push);
-  for (let stride = 32; stride >= minStride; stride /= 2) for (let i = 0; i < count; i += stride) push(i);
-  push(count - 1);
-  return order;
-}
 
 function loadOne(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -50,65 +35,100 @@ function loadOne(src: string): Promise<HTMLImageElement> {
   });
 }
 
-/** True on Data Saver or a 2G/3G-class connection: stream only a coarse subset of the film. */
+/** True on Data Saver or a 2G/3G-class connection: use a smaller rolling frame window. */
 export function lowBandwidth(): boolean {
   const c = (navigator as Navigator & {connection?: {saveData?: boolean; effectiveType?: string}}).connection;
   return !!c && (c.saveData === true || c.effectiveType === 'slow-2g' || c.effectiveType === '2g' || c.effectiveType === '3g');
 }
 
-/** Streams priority holds and a sampled sequence, four requests at a time. */
-export function loadFrames(
+/** Loads frames around the playhead and releases frames that leave the rolling window. */
+export function createFrameWindowLoader(
   set: FrameSet,
-  priority: number[],
+  behind: number,
+  ahead: number,
   onFrame: (index: number, img: HTMLImageElement) => void,
+  onEvict: (index: number) => void,
+  firstFrame = 0,
+  lastFrame = FRAME_COUNT - 1,
 ) {
-  // Keep every second travel frame normally and every fourth on data-saver connections.
-  const queue = loadOrder(FRAME_COUNT, priority, lowBandwidth() ? 4 : 2);
+  const queue: number[] = [];
+  const queued = new Set<number>();
+  const inFlight = new Set<number>();
+  const cached = new Set<number>();
+  let desired = new Set<number>();
+  let center = -1;
   let cancelled = false;
+  let activeWorkers = 0;
 
-  const worker = async () => {
-    while (!cancelled && queue.length) {
+  const pump = () => {
+    while (!cancelled && activeWorkers < 4 && queue.length) {
       const i = queue.shift()!;
-      try {
-        const img = await loadOne(frameUrl(set, i));
-        if (!cancelled) onFrame(i, img);
-      } catch {
-        // A missing frame just means its neighbour gets painted instead.
-      }
+      queued.delete(i);
+      inFlight.add(i);
+      activeWorkers++;
+      void loadOne(frameUrl(set, i))
+        .then((img) => {
+          if (cancelled || !desired.has(i)) return;
+          cached.add(i);
+          onFrame(i, img);
+        })
+        .catch((error: unknown) => {
+          if (!cancelled && desired.has(i)) console.error(`Could not load film frame ${i + 1}`, error);
+        })
+        .finally(() => {
+          activeWorkers--;
+          inFlight.delete(i);
+          pump();
+        });
     }
   };
 
-  // The hero frame alone first, so it paints before anything competes.
-  const first = queue.shift()!;
-  loadOne(frameUrl(set, first))
-    .then((img) => !cancelled && onFrame(first, img))
-    .catch(() => {})
-    .finally(() => {
-      for (let k = 0; k < 4; k++) void worker();
-    });
+  const update = (frame: number) => {
+    if (cancelled || !Number.isFinite(frame)) return;
+    const nextCenter = Math.max(firstFrame, Math.min(lastFrame, Math.round(frame)));
+    if (nextCenter === center) return;
 
-  return () => {
-    cancelled = true;
-  };
-}
+    const direction = center < 0 || nextCenter >= center ? 1 : -1;
+    center = nextCenter;
+    const start = Math.max(firstFrame, center - behind);
+    const end = Math.min(lastFrame, center + ahead);
+    desired = new Set<number>();
+    for (let i = start; i <= end; i++) desired.add(i);
 
-/** Streams a specific list of frames (the hi-res set), two requests at a time. */
-export function loadFrameList(set: FrameSet, indices: number[], onFrame: (index: number, img: HTMLImageElement) => void) {
-  const queue = [...indices];
-  let cancelled = false;
-  const worker = async () => {
-    while (!cancelled && queue.length) {
-      const i = queue.shift()!;
-      try {
-        const img = await loadOne(frameUrl(set, i));
-        if (!cancelled) onFrame(i, img);
-      } catch {
-        // Missing hi-res frame: the standard one is painted instead.
+    for (const i of cached) {
+      if (!desired.has(i)) {
+        cached.delete(i);
+        onEvict(i);
       }
     }
+
+    const pending = new Set(queue);
+    queue.length = 0;
+    queued.clear();
+    const enqueue = (i: number) => {
+      if (desired.has(i) && !cached.has(i) && !inFlight.has(i) && !queued.has(i)) {
+        queued.add(i);
+        queue.push(i);
+        pending.delete(i);
+      }
+    };
+    enqueue(center);
+    for (let distance = 1; distance <= Math.max(behind, ahead); distance++) {
+      enqueue(center + direction * distance);
+      enqueue(center - direction * distance);
+    }
+    for (const i of pending) enqueue(i);
+    pump();
   };
-  for (let k = 0; k < 2; k++) void worker();
-  return () => {
+
+  const cancel = () => {
     cancelled = true;
+    queue.length = 0;
+    queued.clear();
+    desired.clear();
+    for (const i of cached) onEvict(i);
+    cached.clear();
   };
+
+  return {update, cancel};
 }

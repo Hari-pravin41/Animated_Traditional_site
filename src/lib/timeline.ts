@@ -12,9 +12,9 @@ import {clamp, easeOutCubic, range} from './math';
 const END = DURATION;
 
 /**
- * Found by analysing Temple_Film_4K.mp4 (15 s, 24 fps). Each piece is the
- * moment the camera has settled on a jewel; `t0 → t1` is the slice of film
- * that plays, slowly, while that piece's card is open.
+ * Found by analysing Temple_Film_4K.mp4 (15 s, 24 fps source, interpolated to
+ * 48 fps for the site). Each piece is the moment the camera has settled on a
+ * jewel; `t0 → t1` is the slice of film that plays slowly with its card.
  *
  *   0.0–1.5 s  wide shot, push in          → hero
  *   2.3–2.6 s  profile, jhumka + jasmine    → piece 01 (card left)
@@ -37,7 +37,7 @@ export const PIECES: {t0: number; t1: number; focal: [number, number]; hold: [nu
 
 export const PIECE_HOLDS = PIECES.map(({hold: [start, end]}) => (start + end) / 2);
 
-/** Film-second ranges that also get 2560 px frames (the sharp swap-in around each card). Keep in step with scripts/make-hires.sh. */
+/** Film-second ranges that get source-rate 2560 px frames; keep in step with scripts/make-frames.sh. */
 export const HI_RANGES: [number, number][] = PIECES.map((p) => [p.t0 - 0.12, p.t1 + 0.12]);
 
 /** Where the wide shot is reached again, and the scroll that holds it for the outro. */
@@ -53,9 +53,6 @@ export const BEATS: Beat[] = [
   [WIDE_AT, END], // pull back to the wide shot (the film's own ending)
   [1, END],
 ];
-
-/** Film seconds worth decoding first, so every landing is sharp before the rest streams in. */
-export const HOLD_TIMES = [0, ...PIECES.map((p) => (p.t0 + p.t1) / 2), END];
 
 export const REMAP = createRemap(BEATS, DURATION);
 

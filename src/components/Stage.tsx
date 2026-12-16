@@ -1,15 +1,15 @@
 import {useEffect, useRef} from 'react';
-import {FPS, FRAME_COUNT, loadFrameList, loadFrames, lowBandwidth, type FrameSet} from '../lib/frames';
+import {FPS, FRAME_COUNT, SOURCE_FPS, createFrameWindowLoader, lowBandwidth, type FrameSet} from '../lib/frames';
 import {clamp, pinProgress, range} from '../lib/math';
 import {onFrame} from '../lib/scroll';
-import {CARDS, HERO_OUT, HI_RANGES, HOLD_TIMES, OUTRO_IN, RAIL, REMAP, cardAmount, chapterAt, focalAt, holdAmount} from '../lib/timeline';
+import {CARDS, HERO_OUT, HI_RANGES, OUTRO_IN, RAIL, REMAP, cardAmount, chapterAt, focalAt, holdAmount} from '../lib/timeline';
 import {products} from '../content';
 import {HeroCopy} from './HeroCopy';
 import {ProductCard} from './ProductCard';
 import {Outro} from './Outro';
 import {ChapterRail} from './ChapterRail';
 
-/** Frames the preloader waits for before lifting (coarse spread across the film). */
+/** Frames the preloader waits for before lifting from the current window. */
 const READY_AT = 12;
 const MAX_CANVAS_FPS = 60;
 const CANVAS_FRAME_MS = 1000 / MAX_CANVAS_FPS;
@@ -35,35 +35,64 @@ export function Stage({onProgress, reduceMotion}: Props) {
 
     const mobile = () => window.innerWidth < 768;
     const set: FrameSet = mobile() ? 'm' : 'd';
-    // The hero frame, then every hold frame, so each landing is sharp first.
-    const holds = HOLD_TIMES.flatMap((s) => {
-      const center = Math.round(s * FPS);
-      return [-3, -2, -1, 0, 1, 2, 3].map((offset) => center + offset);
-    });
+    const dataSaver = lowBandwidth();
+    const behind = dataSaver ? 4 : 8;
+    const ahead = dataSaver ? 12 : 24;
     // Load sharp frames only for the card currently on screen.
     const hires: (HTMLImageElement | undefined)[] = new Array(FRAME_COUNT);
-    let cancelHi = () => {};
+    let hiWindow: ReturnType<typeof createFrameWindowLoader> | undefined;
     let hiCard = -1;
-    const startHi = (card: number) => {
-      if (hiCard === card || set !== 'd' || lowBandwidth()) return;
-      cancelHi();
+    const clearHi = () => {
+      hiWindow?.cancel();
+      hiWindow = undefined;
       hires.fill(undefined);
-      hiCard = card;
-      const idx: number[] = [];
-      const [a, b] = HI_RANGES[card];
-      for (let i = Math.floor(a * FPS); i <= Math.ceil(b * FPS); i++) if (i >= 0 && i < FRAME_COUNT) idx.push(i);
-      cancelHi = loadFrameList('x', idx, (i, img) => {
-        hires[i] = img;
-        dirty = true;
-      });
+      hiCard = -1;
     };
-    const sampleGap = lowBandwidth() ? 4 : 2;
-    const cancel = loadFrames(set, holds, (i, img) => {
-      frames[i] = img;
-      loaded++;
-      if (loaded <= READY_AT + 1) onProgress(Math.min(1, loaded / READY_AT));
-      dirty = true;
-    });
+    const startHi = (card: number) => {
+      if (card < 0 || set !== 'd' || dataSaver) {
+        if (hiCard !== -1) clearHi();
+        return;
+      }
+      if (hiCard !== card) {
+        clearHi();
+        hiCard = card;
+        const [a, b] = HI_RANGES[card];
+        const first = Math.floor(a * SOURCE_FPS);
+        const last = Math.ceil(b * SOURCE_FPS);
+        hiWindow = createFrameWindowLoader(
+          'x',
+          2,
+          4,
+          (i, img) => {
+            hires[i * (FPS / SOURCE_FPS)] = img;
+            dirty = true;
+          },
+          (i) => {
+            hires[i * (FPS / SOURCE_FPS)] = undefined;
+            dirty = true;
+          },
+          first,
+          last,
+        );
+      }
+      hiWindow?.update(Math.round(playhead * SOURCE_FPS));
+    };
+    const sampleGap = 1;
+    const frameWindow = createFrameWindowLoader(
+      set,
+      behind,
+      ahead,
+      (i, img) => {
+        frames[i] = img;
+        loaded++;
+        if (loaded <= READY_AT + 1) onProgress(Math.min(1, loaded / READY_AT));
+        dirty = true;
+      },
+      (i) => {
+        frames[i] = undefined;
+        dirty = true;
+      },
+    );
 
     // ---- canvas sizing -------------------------------------------------
     let W = 0;
@@ -94,8 +123,14 @@ export function Stage({onProgress, reduceMotion}: Props) {
       return undefined;
     };
 
-    /** The sharpest frame we have for index i: hi-res if streamed in, else the nearest standard one. */
-    const pick = (i: number) => hires[i] ?? nearest(i);
+    /** Use hi-res only when scrolling has stopped, avoiding resolution flicker between frames. */
+    const pick = (i: number, sharp: boolean) => {
+      if (sharp) {
+        const hiIndex = i % 2 === 0 ? i : i - 1;
+        if (hires[hiIndex]) return hires[hiIndex]!;
+      }
+      return nearest(i);
+    };
 
     /** Cover-fit a frame into a rect, cropping around the jewel rather than the centre. */
     const draw = (img: HTMLImageElement, rx: number, ry: number, rw: number, rh: number, fx: number, fy: number, zoom: number) => {
@@ -206,7 +241,7 @@ export function Stage({onProgress, reduceMotion}: Props) {
           active = i;
         }
       });
-      if (active >= 0) startHi(active);
+      startHi(active);
 
       // Hero copy blurs away in a stagger.
       const hk = range(u, HERO_OUT[0], HERO_OUT[1]);
@@ -251,6 +286,8 @@ export function Stage({onProgress, reduceMotion}: Props) {
 
       if (!onScreen || !W) return;
 
+      frameWindow.update(Math.round(playhead * FPS));
+
       // Keep scroll/UI updates at native refresh, but cap the expensive film draw at 60 fps.
       renderElapsed += frameMs;
       if (renderElapsed < CANVAS_FRAME_MS) return;
@@ -286,9 +323,9 @@ export function Stage({onProgress, reduceMotion}: Props) {
       if (!dirty && key === lastKey) return;
       lastKey = key;
       dirty = false;
-      const img = pick(left);
+      const img = pick(left, !blend);
       if (!img) return;
-      const next = blend && right !== left ? pick(right) : undefined;
+      const next = blend && right !== left ? pick(right, false) : undefined;
 
       // Region left for the film once a card is in.
       let rx = 0;
@@ -339,8 +376,8 @@ export function Stage({onProgress, reduceMotion}: Props) {
     window.addEventListener('resize', onResize);
     return () => {
       off();
-      cancel();
-      cancelHi();
+      frameWindow.cancel();
+      clearHi();
       ro.disconnect();
       window.removeEventListener('resize', onResize);
       window.removeEventListener('pointermove', onPointer);
